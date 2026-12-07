@@ -1,7 +1,6 @@
 import type { EditorState } from '@tiptap/pm/state';
+import { includeTouchedWords } from '@/lib/wordBoundaries';
 
-/** A "word" character — letters, numbers, underscore, across scripts. */
-const WORD = /[\p{L}\p{N}_]/u;
 /** Whitespace — trimmed off the selection edges before expanding. */
 const SPACE = /\s/u;
 
@@ -38,13 +37,13 @@ export function expandToWordBoundaries(
 
   const loStart = $lo.start();
   const loText = state.doc.textBetween(loStart, $lo.end(), '\n', '\n');
-  let l = lo - loStart;
-  while (l > 0 && WORD.test(loText[l - 1] ?? '')) l--;
-
   const hiStart = $hi.start();
+  if (loStart === hiStart) {
+    const [start, end] = includeTouchedWords(loText, lo - loStart, hi - hiStart);
+    return { from: loStart + start, to: hiStart + end };
+  }
   const hiText = state.doc.textBetween(hiStart, $hi.end(), '\n', '\n');
-  let h = hi - hiStart;
-  while (h < hiText.length && WORD.test(hiText[h] ?? '')) h++;
-
-  return { from: loStart + l, to: hiStart + h };
+  const start = lo < $lo.end() ? includeTouchedWords(loText, lo - loStart, loText.length)[0] : lo - loStart;
+  const end = hi > hiStart ? includeTouchedWords(hiText, 0, hi - hiStart)[1] : 0;
+  return { from: loStart + start, to: hiStart + end };
 }

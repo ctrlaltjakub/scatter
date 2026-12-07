@@ -39,6 +39,11 @@ function snapText(state: EditorState, sel: { from: number; to: number }): string
 }
 
 describe('expandToWordBoundaries', () => {
+  it.each([['日本語を学ぶ', '本', '日本語'], ['هذه ذاكرة جيدة', 'اكر', 'ذاكرة'], ['यह स्मृति है', 'मृ', 'स्मृति']])(
+    'snaps to a word without absorbing the rest of %s', (body, fragment, expected) => {
+      const state = paraState(body);
+      expect(snapText(state, rangeOf(state, fragment))).toBe(expected);
+    });
   it('expands a partial selection to the whole word', () => {
     const s = paraState('alpha beta gamma');
     expect(snapText(s, rangeOf(s, 'lph'))).toBe('alpha');

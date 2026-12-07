@@ -37,7 +37,7 @@ describe('bounded conversation tool execution', () => {
         yield round === 0 ? { ...call, delta: 'Let me look that up.' }
           : { delta: '| Field | Value |\n|---|---|\n| Code | 42 |', done: true };
       } });
-    expect(chatFactUnits(text).some((unit) => unit.id === 'chat-row:0:0')).toBe(true);
+    expect(chatFactUnits(text).some((unit) => unit.id === 'chat-row:0:0:cell:1')).toBe(true);
   });
   it('returns matching results to the model and exposes truthful lifecycle summaries', async () => {
     const activities: ChatToolActivity[] = [];

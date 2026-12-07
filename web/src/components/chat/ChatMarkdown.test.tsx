@@ -9,6 +9,7 @@ import { useLiveViewportStore } from '@/store/useLiveViewportStore';
 import { applyTermSelection } from '@/lib/termMarking';
 import { createBlankProject, useGraphStore } from '@/store/useGraphStore';
 import { LANGUAGES } from '@/lib/languages';
+import { extractFactCheckUnits, factCheckBodyFingerprint } from '@/lib/factCheckCore';
 
 vi.mock('@/lib/chat/actions', () => ({ activateChatAnswer: vi.fn() }));
 vi.mock('@/lib/referenceAction', () => ({ activateReference: vi.fn() }));
@@ -27,6 +28,27 @@ const answer = (body: string, chunked = true) => {
   return node.versions[1]!;
 };
 describe('chat Markdown presentation', () => {
+  it.each([undefined, 0])('opens evidence for just the targeted cell (tableOnly=%s)', tableOnly => {
+    const version = answer('| Place | Value |\n|---|---|\n| Kyoto | 20 |');
+    const units = extractFactCheckUnits(version);
+    const report = { schemaVersion: 1 as const, bodyFingerprint: factCheckBodyFingerprint(version), versionCreatedAt: 2,
+      providerId: 'p', model: 'm', startedAt: 1, complete: true, failedUnitIds: [], units };
+    version.factCheck = { complete: report };
+    const localEvidence = { activeId: units[1]!.id, onUnit: vi.fn() };
+    const { container, rerender } = render(<ChatMarkdown nodeId="c" version={version} tableOnly={tableOnly} localEvidence={localEvidence} />);
+    const cells = screen.getAllByRole('cell');
+    expect(container.querySelector('tr[data-fact-unit], th[data-fact-unit]')).toBeNull();
+    expect(cells[1]).toHaveClass('fact-active');
+    expect(cells[1]).toHaveAttribute('data-sc-source-field');
+    fireEvent.click(cells[0]!);
+    fireEvent.keyDown(cells[1]!, { key: 'Enter' });
+    expect(localEvidence.onUnit.mock.calls).toEqual([[units[0]!.id], [units[1]!.id]]);
+
+    const legacy = { ...version, factCheck: { complete: { ...report, units: [{ ...units[0]!, id: 'chat-row:0:0', kind: 'sentence' as const }] } } };
+    rerender(<ChatMarkdown nodeId="c" version={legacy} tableOnly={tableOnly} localEvidence={localEvidence} />);
+    expect(container.querySelector('tr[data-fact-unit="chat-row:0:0"]')).not.toBeNull();
+    expect(container.querySelector('td[data-fact-unit]')).toBeNull();
+  });
   it('keeps real conversations scoped to the exact answer instead of another turn or an unscoped arrow', () => {
     const body = 'A selected passage stays in its own answer.';
     const version = answer(body, false);

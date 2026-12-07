@@ -96,17 +96,21 @@ function proseBoundaryText(node: MdNode): string {
   return node.value ?? node.children?.map(proseBoundaryText).join('') ?? markdownText(node);
 }
 
-/** The same AST walk supplies rendered highlights and fact-check targets.
- * Headings/code are context only; each table row includes its column names. */
+/** Saved checks from before 1.4 used the row itself as the evidence target. */
+export const hasLegacyTableRows = (units: readonly FactCheckUnit[]) =>
+  units.some(unit => /^chat-row:\d+:\d+$/.test(unit.id));
+
+/** The same AST walk supplies rendered highlights and fact-check targets. */
 export function annotateChatMarkdown(root: unknown, options: {
-  chunked: boolean; internalNumbers?: ReadonlySet<number>; source?: string;
+  chunked: boolean; internalNumbers?: ReadonlySet<number>; source?: string; tableRows?: boolean;
 }): FactCheckUnit[] {
   const tree = root as MdNode;
   normalizeMarkdownBreaks(tree, options.source);
   if (options.source != null) normalizeMarkdownTasks(tree, options.source);
   annotateChatSourceFields(tree);
   const units: FactCheckUnit[] = [];
-  let heading = '', tableIndex = 0;
+  // Keep prose IDs stable even after a table: older reports counted one slot per row.
+  let heading = '', tableIndex = 0, passageIndex = 0;
   markInline(tree, options.internalNumbers ?? new Set());
   const cleanUnit = (text: string) => text.replace(/\[\d+\]/g, '').replace(/\((\d+)\)/g, (match, number: string) =>
     options.internalNumbers?.has(Number(number)) ? '' : match).trim();
@@ -133,7 +137,7 @@ export function annotateChatMarkdown(root: unknown, options: {
       const unitText = cleanUnit(exact);
       const citationOnly = !unitText.replace(/\(?SOURCE_\d+\)?/g, '').trim();
       if (citationOnly) return sliceInline(children, start, end);
-      const id = table ? undefined : `chat:${units.length}`;
+      const id = table ? undefined : `chat:${passageIndex++}`;
       if (id) units.push({ id, order: units.length, stage: 'prose', kind: 'sentence',
         text: unitText,
         sectionTitle: heading || undefined, state: 'pending' });
@@ -155,12 +159,31 @@ export function annotateChatMarkdown(root: unknown, options: {
       const labels = rows[0]?.children?.map(markdownText) ?? [];
       rows.slice(1).forEach((row, rowIndex) => {
         const cells = row.children ?? [];
-        const id = `chat-row:${tableIndex}:${rowIndex}`;
-        units.push({ id, order: units.length, stage: 'prose', kind: 'sentence',
-          text: cells.map((cell, index) => `${labels[index] || `Column ${index + 1}`}: ${cleanUnit(markdownText(cell))}`).join('; '),
-          sectionTitle: [heading, `Table columns: ${labels.join(' | ')}`].filter(Boolean).join(' — '), state: 'pending' });
-        row.data = { hProperties: { 'data-chat-unit': id } };
-        cells.forEach((cell) => sentenceNodes(cell, true));
+        passageIndex++;
+        const rowId = `chat-row:${tableIndex}:${rowIndex}`;
+        const values = cells.map(cell => cleanUnit(markdownText(cell)));
+        const column = (index: number) => cleanUnit(labels[index] ?? '') || `Column ${index + 1}`;
+        if (options.tableRows) {
+          // Source-only generation requires one citation per row. Previously saved
+          // checks also keep their original row target until explicitly rechecked.
+          units.push({ id: rowId, order: units.length, stage: 'prose', kind: 'sentence',
+            text: values.map((value, i) => `${column(i)}: ${value}`).join('; '),
+            sectionTitle: heading || undefined, state: 'pending' });
+          row.data = { ...row.data, hProperties: { ...row.data?.hProperties, 'data-chat-unit': rowId } };
+        }
+        cells.forEach((cell, i) => {
+          const value = values[i]!;
+          // GFM renders only the columns declared by the header.
+          if (!options.tableRows && i < labels.length && value.replace(/\(?SOURCE_\d+\)?/g, '').trim()) {
+            const id = `${rowId}:cell:${i}`;
+            const sectionTitle = [heading, `Table ${tableIndex + 1}, row ${rowIndex + 1}`,
+              i > 0 && values[0] ? `${column(0)}: ${values[0]}` : ''].filter(Boolean).join(' — ');
+            units.push({ id, order: units.length, stage: 'prose', kind: 'table-cell',
+              text: `${column(i)}: ${value}`, sectionTitle, state: 'pending' });
+            cell.data = { ...cell.data, hProperties: { ...cell.data?.hProperties, 'data-chat-unit': id } };
+          }
+          sentenceNodes(cell, true);
+        });
       });
       tableIndex++;
       return;
@@ -226,7 +249,7 @@ export function chatFactUnits(body: string, internalNumbers?: ReadonlySet<number
 /** All factual Markdown units must use a supplied opaque ID in Sources only.
  * Headings do not need citation keys. A repair may narrow unsupported claims. */
 export function chatHasSourceCoverage(body: string, valid: ReadonlySet<string>): boolean {
-  const units = chatFactUnits(body);
+  const units = annotateChatMarkdown(parseChatMarkdown(body), { chunked: false, source: body, tableRows: true });
   return units.length > 0 && units.every((unit) =>
     [...unit.text.matchAll(/SOURCE_\d+/g)].some((match) => valid.has(match[0])));
 }

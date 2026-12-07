@@ -3,6 +3,19 @@
 Each version has one entry. Beta versions remain listed until that version is
 released to stable, when its label changes to Stable. Older entries are kept.
 
+## 1.4.0 · Stable — 7 December 2026
+
+### New features
+
+- **Table fact-checking:** Each nonempty data cell gets its own verdict and evidence.
+  - Column headings and row context identify what a value refers to. Empty cells and citation-only cells are skipped.
+  - Existing row-level reports remain readable. Start a new check to review those cells individually.
+
+### Fixes
+
+- **Mark term:** Selecting part of a word now includes the whole word. In a phrase,
+  both ends expand. Only the selected occurrence is marked; Copy and Web search still use the exact selection.
+
 ## 1.3.0 · Stable — 22 November 2026
 
 ### New features

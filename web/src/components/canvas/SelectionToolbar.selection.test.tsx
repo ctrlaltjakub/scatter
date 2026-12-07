@@ -73,7 +73,8 @@ describe('SelectionToolbar exact node selection', () => {
   it('places Mark term between Web search and Explore and makes one undoable occurrence edit', async () => {
     render(<SelectionToolbar />);
     const field = document.querySelector<HTMLElement>('[data-sc-source-field]')!;
-    selectText(field, 0, 8); fireEvent.mouseUp(field);
+    selectText(field, 2, 6); fireEvent.mouseUp(field);
+    expect(await screen.findByRole('link', { name: 'Web search' })).toHaveAttribute('href', 'https://www.google.com/search?q=peat');
     const button = await screen.findByRole('button', { name: 'Mark term' });
     expect([...document.querySelectorAll('.sc-sel-toolbar button, .sc-sel-toolbar a')].map(el => el.textContent))
       .toEqual(['Copy', 'Web search', 'Mark term', 'Explore', 'Explain', 'Image']);

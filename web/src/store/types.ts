@@ -152,7 +152,7 @@ export interface FactCheckUnit {
   id: string;
   order: number;
   stage: 'opening' | 'bullets' | 'prose';
-  kind: 'sentence' | 'sub-bullet';
+  kind: 'sentence' | 'sub-bullet' | 'table-cell';
   text: string;
   sectionTitle?: string;
   sentenceIndex?: number;

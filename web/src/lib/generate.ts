@@ -2815,11 +2815,12 @@ export async function rewriteNodeWithEvidence(
   const numberByUrl = new Map(evidenceSources.map((source) => [source.url, source.n]));
   const evidenceReport = report.units.map((unit) => {
     const finding = unit.finding;
-    if (!finding) return `- ${unit.text}\n  Status: Unverified\n  Reason: check failed`;
+    const passage = unit.kind === 'table-cell' && unit.sectionTitle ? `${unit.sectionTitle} — ${unit.text}` : unit.text;
+    if (!finding) return `- ${passage}\n  Status: Unverified\n  Reason: check failed`;
     const sources = finding.evidence
       .map((evidence) => `E${numberByUrl.get(evidence.url)} ${evidence.stance}: ${evidence.excerpt ?? evidence.title ?? evidence.url}`)
       .join('\n  ');
-    return `- ${unit.text}\n  Status: ${finding.verdict}\n  Explanation: ${finding.explanation}${sources ? `\n  ${sources}` : ''}`;
+    return `- ${passage}\n  Status: ${finding.verdict}\n  Explanation: ${finding.explanation}${sources ? `\n  ${sources}` : ''}`;
   }).join('\n');
   const sourceCatalog = evidenceSources
     .map((source) => `⟪E${source.n}⟫ ${source.title ?? source.domain ?? source.url} — ${source.url}`)

@@ -5,6 +5,7 @@ import { useCitationPanelStore } from '@/store/useCitationPanelStore';
 import { useFactCheckTaskStore } from '@/store/useFactCheckTaskStore';
 import type { ScatterNode } from '@/store/types';
 import { startFactCheck, stopFactCheck } from './factCheck';
+import { factCheckBodyFingerprint } from './factCheckCore';
 
 const fake = vi.hoisted(() => ({
   active: 0,
@@ -129,6 +130,23 @@ afterEach(() => {
 });
 
 describe('streaming fact-check lifecycle', () => {
+  it('resumes an old row-based check as separate cells without paying to recheck completed prose', async () => {
+    setNode('| Name | Value |\n|---|---|\n| Kyoto | 20 |\n\nAfter.');
+    const node = useGraphStore.getState().project!.nodes.n1!;
+    const version = { ...node.versions[0]!, contentType: 'chat' as const };
+    const unit = { stage: 'prose' as const, kind: 'sentence' as const, state: 'complete' as const };
+    version.factCheck = { pending: { schemaVersion: 1, bodyFingerprint: factCheckBodyFingerprint(version), versionCreatedAt: 1,
+      providerId: 'p1', model: 'model', startedAt: 1, complete: false, failedUnitIds: [], units: [
+        { ...unit, id: 'chat-row:0:0', order: 0, text: 'Name: Kyoto; Value: 20' },
+        { ...unit, id: 'chat:1', order: 1, text: 'After.' },
+      ] } };
+    useGraphStore.getState().updateNode(node.id, { versions: [version] });
+    await startFactCheck(node.id, 'continue');
+    expect(fake.calls).toEqual(['chat-row:0:0:cell:0', 'chat-row:0:0:cell:1']);
+    const result = useGraphStore.getState().project!.nodes.n1!.versions[0]!.factCheck!.complete!;
+    expect(result.units.map(u => u.id)).toEqual([...fake.calls, 'chat:1']);
+    expect(result.units[2]?.order).toBe(2);
+  });
   it('keeps fact-check explanations in the source version language', async () => {
     setNode('هذه حقيقة قابلة للتحقق.');
     const node = useGraphStore.getState().project!.nodes.n1!;

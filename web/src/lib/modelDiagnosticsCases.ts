@@ -7,7 +7,7 @@ import { termSelectionPrompt } from './termSelectionPrompt';
 import { applyTermSelection, manualTermSelection, markSelectedTerm, markedTerms, stripTermMarkers } from './termMarking';
 import { previewRequest, previewTerms, inspectTermPreviews, retainTermPreviews, termPreviewFingerprint, termPreviewFor } from './termPreviewCore';
 import { GenerationResponseError, parseResponseJson, validateEncyclopedicOutput } from './generationValidation';
-import { parseFactCheckFinding } from './factCheckCore';
+import { extractFactCheckUnits, parseFactCheckFinding } from './factCheckCore';
 import { freshOutlineProblem, parseBody } from './bulletParse';
 import { languageInfo, languageDirection } from './languages';
 import { factCheckMessages } from './factCheckRequest';
@@ -152,16 +152,16 @@ export function modelDiagnosticCases(settings: Settings): ModelDiagnosticCase[] 
   // Manual marking uses the same preview request/validation as automatic terms.
   // Exercise that path inside this existing check without another paid call.
   const unmarked = previewVersion.body.replace('[[perimeter]]', 'perimeter');
-  const start = unmarked.indexOf('perimeter');
+  const start = unmarked.indexOf('perimeter') + 1;
   const manual = markSelectedTerm({ nodeId: 'diagnostic', versionIndex: 0, sourceBody: unmarked,
-    start, end: start + 9, text: 'perimeter', parts: [{ sourceField: 'freeText', start, end: start + 9, text: 'perimeter' }] });
+    start, end: start + 5, text: 'erime', parts: [{ sourceField: 'freeText', start, end: start + 5, text: 'erime' }] });
   if (manual) previewVersion = { ...previewVersion, body: manual.body };
   // Match production: the existing Geometry description supplies its preview
   // locally; the paid check covers only terms that still need an explanation.
   const requestedPreviewTerms = previewTerms(previewVersion);
   const preview = previewRequest(previewVersion, requestedPreviewTerms);
   secondary('previews', 'Term previews', preview.system, preview.user, preview.maxOutputTokens, text => {
-    assertDiagnostic(!!manual && manual.body === previewVersion.body,
+    assertDiagnostic(manual?.term === 'perimeter' && manual.body === previewVersion.body,
       'Mark term could not preserve the selected source passage. Report this app error; no extra model call is needed.');
     const { entries, issues } = inspectTermPreviews(text, requestedPreviewTerms);
     assertDiagnostic(!Object.keys(issues).length, Object.entries(issues).map(([term, issue]) => `${term}: ${issue.reason}`).join(' '));
@@ -255,11 +255,13 @@ export function modelDiagnosticCases(settings: Settings): ModelDiagnosticCase[] 
   cases.push({ id: 'fact-check-search', label: 'Fact-check with live search evidence', role: 'main', kind: 'fact-check', requests: 1, tokens: 2400,
     messages: factCheckMessages({ header: 'Moon', body: 'The Moon orbits Earth.', createdAt: 1, generatedBy: 'manual', language: settings.generationLanguage },
       { id: 'sample', text: 'The Moon orbits Earth.', kind: 'sentence', stage: 'opening', order: 0, state: 'pending' }, settings.customPrompts) });
-  cases.push({ id: 'fact-check-format', label: 'Fact-check evidence format', role: 'main', kind: 'text', requests: 1, tokens: 2400,
-    messages: pair(prompt('factCheckContract', { unitId: 'sample' }),
-      prompt('taskFactCheckUnit', { nodeHeader: 'Triangle perimeter', nodeBody: 'A 3, 4, 5 cm triangle has perimeter 12 cm.', sectionTitle: 'Opening prose', unitId: 'sample', unitText: 'A 3, 4, 5 cm triangle has perimeter 12 cm.' }) +
-      '\nThis is a format-only test: no search evidence is available. Do not claim verification or invent sources. Return unverified with insufficient_evidence.'),
-    validate: text => { const finding = parseFactCheckFinding(text, 'sample', []); assertDiagnostic(finding.verdict === 'unverified', 'The fact-checker claimed verification without evidence.'); } });
+  const sampleTable = { header: 'Triangle perimeter', body: '| Triangle sides | Perimeter |\n|---|---|\n| 3, 4, 5 cm | 12 cm |',
+    contentType: 'chat' as const, generatedBy: 'manual' as const, createdAt: 1, language: settings.generationLanguage };
+  const cell = extractFactCheckUnits(sampleTable)[1]!;
+  const messages = factCheckMessages(sampleTable, cell, settings.customPrompts);
+  messages[1]!.content += '\nThis is a format-only test: no search evidence is available. Do not claim verification or invent sources. Return unverified with insufficient_evidence.';
+  cases.push({ id: 'fact-check-format', label: 'Table cell evidence format', role: 'main', kind: 'text', requests: 1, tokens: 2400, messages,
+    validate: text => { const finding = parseFactCheckFinding(text, cell.id, []); assertDiagnostic(finding.verdict === 'unverified', 'The fact-checker claimed verification without evidence.'); } });
   return cases.map(test => test.kind === 'interactive' ? { ...test,
     messages: test.messages.map(message => message.role === 'system' ? { ...message, content: message.content + '\n\n' + languagePrompt } : message) } : test);
 }

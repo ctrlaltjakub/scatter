@@ -52,8 +52,21 @@ describe('selected occurrence marking', () => {
     expect(result).not.toBeNull();
     expect(stripTermMarkers(result!.body)).toBe(body);
   });
-  it.each(['`memory`', '[memory](https://example.test)', '[[memory]]', '$memory$', 'memorycell'])('protects code, links, math, existing terms and word boundaries: %s', body => {
+  it.each(['`memory`', '[memory](https://example.test)', '[[memory]]', '$memory$'])('protects code, links, math and existing terms: %s', body => {
     expect(markSelectedTerm(selection(body, 'memory'))).toBeNull();
+  });
+  it.each([
+    ['memory and memorycell', 'ryce', 'memory and [[memorycell]]', 'memorycell'],
+    ['**Working** memory matters.', 'king** mem', '[[**Working** memory]] matters.', 'Working memory'],
+    ['Was heißt Aufklärung?', 'klä', 'Was heißt [[Aufklärung]]?', 'Aufklärung'],
+    ['une me\u0301moire vive', 'e\u0301m', 'une [[me\u0301moire]] vive', 'me\u0301moire'],
+    ['هذه ذاكرة جيدة', 'اكر', 'هذه [[ذاكرة]] جيدة', 'ذاكرة'],
+    ['यह स्मृति है', 'मृ', 'यह [[स्मृति]] है', 'स्मृति'],
+    ['日本語を学ぶ', '本', '[[日本語]]を学ぶ', '日本語'],
+    ['学习中文。', '习', '[[学习]]中文。', '学习'],
+  ])('expands only the touched words in %s', (body, raw, expected, term) => {
+    const sel = selection(body, raw);
+    expect(markSelectedTerm({ ...sel, text: raw.replaceAll('**', '') })).toMatchObject({ body: expected, term });
   });
   it('does not wrap multiple fields, multiline text, or implicit whole terms', () => {
     const selected = selection('memory and storage', 'memory');

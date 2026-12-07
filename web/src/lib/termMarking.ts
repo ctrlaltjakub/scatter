@@ -3,6 +3,7 @@ import { termSelectionPrompt } from './termSelectionPrompt';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { mappedSegment, parseChatMarkdown, type ChatMdNode } from './chat/markdownFields';
 import { termLabel } from './termLabel';
+import { includeTouchedWords } from './wordBoundaries';
 import type { NodeTextSelection } from '@/store/useNodeTextSelectionStore';
 
 const MAX_BATCH_CHARS = 6000;
@@ -168,6 +169,20 @@ function parseSelection(output: string): string[] | null {
   } catch { return null; }
 }
 
+/** Translate one visible range back into balanced, markable Markdown. */
+function markableRange(index: ReturnType<typeof indexSource>, run: Run, from: number, to: number): Range | null {
+  const range: Range = [run.starts[from]!, run.ends[to - 1]!];
+  if (/[\r\n\u2028\u2029]/.test(index.body.slice(...range))) return null;
+  for (const format of run.formats) {
+    const [a, b] = format.text;
+    if ((from < a && to > a && to < b) || (from > a && from < b && to > b)) return null;
+    if (from <= a && to >= b && (from < a || to > b)) {
+      range[0] = Math.min(range[0], format.raw[0]); range[1] = Math.max(range[1], format.raw[1]);
+    }
+  }
+  return index.protectedRanges.some(protectedRange => overlaps(range, protectedRange)) ? null : range;
+}
+
 function selectionRanges(index: ReturnType<typeof indexSource>, terms: string[], bounds: Range): Range[] {
   const ranges: Range[] = [];
   const word = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Hangul}\p{M}\p{N}_]/u;
@@ -179,23 +194,8 @@ function selectionRanges(index: ReturnType<typeof indexSource>, terms: string[],
         const from = match.index, to = from + match[0].length;
         if ((word.test(term[0]!) && word.test(run.text[from - 1] ?? ''))
           || (word.test(term.at(-1)!) && word.test(run.text[to] ?? ''))) continue;
-        const range: Range = [run.starts[from]!, run.ends[to - 1]!];
-        // Source lines are authored boundaries. A multi-word match may bridge
-        // Markdown's soft-break whitespace, but one clickable term must not
-        // absorb two separate lines or turn them into one unbreakable label.
-        if (/[\r\n]/.test(index.body.slice(range[0], range[1]))) continue;
-        let safe = true;
-        for (const format of run.formats) {
-          const [a, b] = format.text;
-          // A phrase crossing an emphasis boundary must enclose that entire
-          // emphasized span, so the original Markdown remains balanced.
-          if ((from < a && to > a && to < b) || (from > a && from < b && to > b)) { safe = false; break; }
-          if (from <= a && to >= b && (from < a || to > b)) {
-            range[0] = Math.min(range[0], format.raw[0]); range[1] = Math.max(range[1], format.raw[1]);
-          }
-        }
-        if (!safe || range[0] < bounds[0] || range[1] > bounds[1]
-          || index.protectedRanges.some((protectedRange) => overlaps(range, protectedRange))
+        const range = markableRange(index, run, from, to);
+        if (!range || range[0] < bounds[0] || range[1] > bounds[1]
           || ranges.some((existing) => overlaps(range, existing))) continue;
         ranges.push(range);
       }
@@ -223,14 +223,26 @@ export function markSelectedTerm(selection: NodeTextSelection): { body: string; 
   const { sourceBody: body, parts, text } = selection;
   if (parts?.length !== 1 || /[\r\n\u2028\u2029]/u.test(text)
     || /(?:^b:\d+:title$|^b:\d+:c:\d+:name$)/.test(parts[0]!.sourceField)
-    || !parseSelection(JSON.stringify({ terms: [text] }))?.length) return null;
+    || !text.trim()) return null;
   const selected = body.slice(selection.start, selection.end);
   const from = selection.start + selected.length - selected.trimStart().length;
   const to = selection.end - selected.length + selected.trimEnd().length;
-  const range = selectionRanges(indexSource(body), [text], [0, body.length])
-    .find(([start, end]) => start <= from && end >= to);
-  if (!range) return null;
-  return { body: insertRanges(body, [range]), term: text.trim().replace(/\s+/g, ' '), range };
+  if (from >= to) return null;
+  const index = indexSource(body);
+  if (index.protectedRanges.some(range => overlaps(range, [from, to]))) return null;
+  const normalize = (value: string) => value.trim().replace(/\s+/g, ' ');
+  for (const run of index.runs) {
+    if (!overlaps([run.starts[0]!, run.ends.at(-1)!], [from, to])) continue;
+    const start = run.ends.findIndex(end => end > from);
+    const end = run.starts.findLastIndex(start => start < to) + 1;
+    if (normalize(run.text.slice(start, end)) !== normalize(text)) continue;
+    const [lo, hi] = includeTouchedWords(run.text, start, end);
+    const term = normalize(run.text.slice(lo, hi));
+    if (!parseSelection(JSON.stringify({ terms: [term] }))?.length) return null;
+    const range = markableRange(index, run, lo, hi);
+    if (range) return { body: insertRanges(body, [range]), term, range };
+  }
+  return null;
 }
 
 /** Shared by chat, encyclopedic generation, rewrites, selected fragments and

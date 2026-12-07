@@ -21,6 +21,7 @@ import type {
   ScatterNode,
 } from '@/store/types';
 import { factCheckMessages, FACT_CHECK_SEARCH_POLICY } from './factCheckRequest';
+import { hasLegacyTableRows } from './chat/markdown';
 import {
   extractFactCheckUnits,
   factCheckBodyFingerprint,
@@ -375,11 +376,14 @@ export async function startFactCheck(
     && previous?.pending?.bodyFingerprint === fingerprint
     ? previous.pending
     : undefined;
-  const units = continuing
-    ? continuing.units.map((unit) => unit.state === 'complete'
-      ? unit
-      : { ...unit, state: 'pending' as const, error: undefined })
-    : extractFactCheckUnits(version);
+  // A row verdict cannot be attributed to individual cells. Keep completed
+  // prose when resuming an old report, but review its table cells independently.
+  const completed = new Map(continuing?.units.filter(unit => unit.state === 'complete').map(unit => [unit.id, unit]));
+  const targets = continuing && !hasLegacyTableRows(continuing.units) ? continuing.units : extractFactCheckUnits(version);
+  const units = targets.map(unit => {
+    const saved = completed.get(unit.id);
+    return saved ? { ...saved, order: unit.order } : { ...unit, state: 'pending' as const, error: undefined };
+  });
   const report: FactCheckReport = {
     schemaVersion: 1,
     bodyFingerprint: fingerprint,

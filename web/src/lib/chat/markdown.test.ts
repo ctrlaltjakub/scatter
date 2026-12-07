@@ -20,9 +20,10 @@ describe('chat Markdown units', () => {
     const units = chatFactUnits('# A title\n\nA **first fact** is stated.\nA second fact follows.\n\n- A list fact is here.\n\n| Region | Count |\n| --- | --- |\n| Japan | 10 |\n| China | 20 |\n\n```js\nconst x = 1;\n```');
     expect(units.map((unit) => unit.text)).toEqual([
       'A first fact is stated.', 'A second fact follows.', 'A list fact is here.',
-      'Region: Japan; Count: 10', 'Region: China; Count: 20',
+      'Region: Japan', 'Count: 10', 'Region: China', 'Count: 20',
     ]);
-    expect(units[3]?.sectionTitle).toContain('Region | Count');
+    expect(units[4]?.sectionTitle).toContain('Region: Japan');
+    expect(units[6]?.sectionTitle).toContain('Region: China');
   });
   it('retains each inline term exactly and does not interpret ordinary parentheses as citations', () => {
     expect(chatFactUnits('**[[Working memory]]** lasts briefly.\nA number (42) is here.')[0]?.text)
@@ -32,7 +33,7 @@ describe('chat Markdown units', () => {
   it('uses clean rich-term text for fact-check units in prose, lists, and tables', () => {
     expect(chatFactUnits('The **[[God-image (*imago Dei*)]]** matters. ⟦1⟧\n\n- A [[**related** *concept*]] follows.\n\n| Concept | Meaning |\n|---|---|\n| [[**God-image** (*imago Dei*)]] | A psychological image. |').map((unit) => unit.text)).toEqual([
       'The God-image (imago Dei) matters.', 'A related concept follows.',
-      'Concept: God-image (imago Dei); Meaning: A psychological image.',
+      'Concept: God-image (imago Dei)', 'Meaning: A psychological image.',
     ]);
   });
   it('requires known source IDs in every prose/list/table-row unit in strict mode', () => {
@@ -40,6 +41,15 @@ describe('chat Markdown units', () => {
     expect(chatHasSourceCoverage('A fact is provided. (SOURCE_1)', valid)).toBe(true);
     expect(chatHasSourceCoverage('A fact is provided. (SOURCE_99)', valid)).toBe(false);
     expect(chatHasSourceCoverage('- An unsupported list assertion.', valid)).toBe(false);
+    const table = '| ID | Fact | Source |\n|---|---|---|\n| A | B | (SOURCE_1) |';
+    expect(chatHasSourceCoverage(table, valid)).toBe(true);
+    expect(chatHasSourceCoverage(table + '\n| C | D | |', valid)).toBe(false);
+  });
+  it('skips empty and citation-only cells and preserves physical coordinates and subsequent prose IDs', () => {
+    const body = '| ID | A | B | Source |\n|---|---|---|---|\n| X | | 10 | ⟦1⟧ |\n\nAfter.\n\n| ID | B |\n|---|---|\n| Y | 20 |';
+    expect(chatFactUnits(body).map(unit => unit.id)).toEqual([
+      'chat-row:0:0:cell:0', 'chat-row:0:0:cell:2', 'chat:1', 'chat-row:1:0:cell:0', 'chat-row:1:0:cell:1',
+    ]);
   });
 
   it('keeps source-only continuation lines with their prose and omits citation-only units', () => {

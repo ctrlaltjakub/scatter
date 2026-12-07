@@ -420,6 +420,7 @@ export function NodeFactCheckPanel(props: InlineReviewProps = {}) {
         {!active && <p className="chat-review-empty">Not fact-checked</p>}
         {active && <>
         <div className="fact-review-progress">{progress} / {units.length} checked</div>
+        {active.kind === 'table-cell' && <small>{active.sectionTitle}</small>}
         <blockquote>“{active.text}”</blockquote>
         <div
           className={`fact-review-verdict fact-${finding?.verdict ?? 'pending'}`}

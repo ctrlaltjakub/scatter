@@ -11,7 +11,7 @@ import { Copy, Maximize2, SquareArrowOutUpRight } from 'lucide-react';
 import { copyTable } from '@/lib/chat/copyTable';
 import { copyTableToNode, measureTableNode } from '@/lib/chat/tableNode';
 import type { NodeVersion } from '@/store/types';
-import { annotateChatMarkdown, annotateChatRelations } from '@/lib/chat/markdown';
+import { annotateChatMarkdown, annotateChatRelations, hasLegacyTableRows } from '@/lib/chat/markdown';
 import { useGraphStore } from '@/store/useGraphStore';
 import { resolveArrowSourceSelection } from '@/lib/sourceSelection';
 import { SourceSelectionMark } from '@/components/node/SourceSelectionMark';
@@ -94,6 +94,11 @@ const markdownComponents: Components = {
     const checked = factProps(props);
     return <tr {...checked} role={undefined} aria-roledescription={checked.role ? 'Fact-checked row; activate to review evidence' : undefined} />;
   },
+  td: function ChatCell({ node: _node, ...props }) {
+    const { factProps } = useMarkdownPresentation();
+    const checked = factProps(props);
+    return <td {...checked} role={undefined} aria-roledescription={checked.role ? 'Fact-checked cell; activate to review evidence' : undefined} />;
+  },
   table: function ChatTable({ node: _node, children, ...props }) {
     const { nodeId, answer, tableOnly } = useMarkdownPresentation();
     const table = useRef<HTMLTableElement>(null);
@@ -165,9 +170,10 @@ export const ChatMarkdown = memo(function ChatMarkdown({ nodeId, version, tableO
     [!!availableReport, version.body, version.header, version.chat?.question, !!version.chat]);
   const report = availableReport?.bodyFingerprint === bodyFingerprint ? availableReport : undefined;
   const units = useMemo(() => new Map(report?.units.map((unit) => [unit.id, unit])), [report]);
+  const tableRows = !!report && hasLegacyTableRows(report.units);
   const plugin = useMemo(() => () => (tree: unknown) => {
     annotateMarkdownExtras(tree as ChatMdNode, version.body, node => mappedSegment(node, version.body, false));
-    annotateChatMarkdown(tree, { chunked: !!version.chat?.informationChunking, source: version.body,
+    annotateChatMarkdown(tree, { chunked: !!version.chat?.informationChunking, source: version.body, tableRows,
       internalNumbers: new Set(version.internalSources?.map((source) => source.n)) });
     const marks = new Map<string, Array<{ start: number; end: number; arrowId: string }>>();
     for (const arrow of relations.sourceSelections) for (const part of resolveArrowSourceSelection(version.body, version.createdAt, arrow.sourceSelection)?.parts ?? []) {
@@ -181,7 +187,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ nodeId, version, tableO
       const collect = (item: Element) => { if (item.type === 'table') tables.push(item); else item.children?.forEach(collect); };
       collect(root); root.children = tables.slice(tableOnly, tableOnly + 1);
     }
-  }, [version.chat?.informationChunking, version.internalSources, version.body, version.createdAt, tableOnly, relations.sourceSelections]);
+  }, [version.chat?.informationChunking, version.internalSources, version.body, version.createdAt, tableOnly, tableRows, relations.sourceSelections]);
   const content = useMemo(() => <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, plugin]} rehypePlugins={[rehypeKatex]} components={markdownComponents}
     remarkRehypeOptions={{ clobberPrefix: `sc-${nodeId}-${version.createdAt}-` }}
     urlTransform={(url, key) => /^data:/i.test(url) ? key === 'src' ? normalizeEditorUrl(url, true) ?? '' : '' : normalizeEditorUrl(url, key === 'src') ?? defaultUrlTransform(url)}>
@@ -206,6 +212,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ nodeId, version, tableO
         event.stopPropagation(); if (localEvidence) localEvidence.onUnit(id!); else useCitationPanelStore.getState().setFactUnit(nodeId, id!);
       },
       onKeyDown: (event: React.KeyboardEvent) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault(); event.stopPropagation(); if (localEvidence) localEvidence.onUnit(id!); else useCitationPanelStore.getState().setFactUnit(nodeId, id!);
       },
